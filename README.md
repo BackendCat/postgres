@@ -505,7 +505,7 @@ Here's a quick oversight over all the ways to do interpolation in a query templa
 
 Use cursors if you need to throttle the amount of rows being returned from a query. You can use a cursor either as an [async iterable](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/for-await...of) or with a callback function. For a callback function new results won't be requested until the promise / async callback function has resolved.
 
-Inside `sql.begin` or on a reserved connection every cursor has a portal of its own, so several can be open at once and other queries can run between their batches.
+Inside `sql.begin`, or on a reserved connection once you have awaited your own `begin`, every cursor has a portal of its own, so several can be open at once and other queries can run between their batches. On a reserved connection outside a transaction a query waits until the cursor has finished, so don't await one between its batches.
 
 ##### callback function
 ```js

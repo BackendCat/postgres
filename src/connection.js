@@ -589,7 +589,7 @@ export function Connection(ready, options, events) {
   }
 
   function transaction() {
-    return !!connection.lease && connection.lease.kind === 'transaction'
+    return !!connection.lease && (connection.lease.kind === 'transaction' || (status === 'T' && !sent.some(x => x.ends)))
   }
 
   function described(x) {
@@ -870,7 +870,7 @@ export function Connection(ready, options, events) {
         : settleError(x, copy(closed))
     })
     pending.splice(0).forEach(x => x.own ? settle(x) : settleError(x, copy(closed)))
-    running.forEach(query => query.settled || query.reject(decorate(query, copy(closed))))
+    running.forEach(query => query.settled || query.reject(decorate(query, copy(fatal && fatal.severity === 'FATAL' ? fatal : closed))))
     running.clear()
     open.clear()
     connection.onended && connection.onended()

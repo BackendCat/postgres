@@ -261,6 +261,52 @@ t('A cursor on a reserved connection keeps its rows from a query made while it r
   return ['q1 [[1,2],[3,4],[5,6]]', a + ' ' + JSON.stringify(batches), await sql.end()]
 })
 
+t('Queries run between the batches of a cursor in an explicit transaction on a reserved connection', async() => {
+  const sql = postgres(options)
+  const reserved = await sql.reserve()
+  const out = []
+  await reserved`begin`
+  for await (const rows of reserved`select generate_series(1, 4) as x`.cursor(2)) {
+    const [{ n }] = await reserved`select ${ rows.length }::int as n`
+    out.push(rows.map(r => r.x).join() + ':' + n)
+  }
+  await reserved`commit`
+  reserved.release()
+  return ['1,2:2 3,4:2', out.join(' '), await sql.end()]
+})
+
+t('Queries sent after a commit or a rollback that waits for a cursor run after it', async() => {
+  const sql = postgres(options)
+  const reserved = await sql.reserve()
+  const out = []
+  for (const end of ['commit', 'rollback', '/* done */ commit']) {
+    await reserved`begin`
+    const [{ before }] = await reserved`select pg_current_xact_id()::text as before`
+    let count = 0
+    const [,, [{ after }]] = await Promise.all([
+      reserved`select generate_series(1, 4) as x`.cursor(2, async rows => (await delay(10), count += rows.length)),
+      reserved.unsafe(end),
+      reserved`select pg_current_xact_id()::text as after`
+    ])
+    out.push(count + ':' + (before !== after))
+  }
+  reserved.release()
+  return ['4:true 4:true 4:true', out.join(' '), await sql.end()]
+})
+
+t('A cursor sent right after a commit on a reserved connection gets all its rows', async() => {
+  const sql = postgres(options)
+  const reserved = await sql.reserve()
+  const out = []
+  await reserved`begin`
+  await Promise.all([
+    reserved`commit`,
+    reserved`select generate_series(1, 4) as x`.cursor(2, rows => { out.push(rows.map(r => r.x).join()) })
+  ])
+  reserved.release()
+  return ['1,2 3,4', out.join(' '), await sql.end()]
+})
+
 t('A cursor that outlives its transaction is rejected instead of running in the next one', { timeout: 10 }, async() => {
   const sql = postgres({ ...options, max: 1 })
   await sql`create table test (a int)`

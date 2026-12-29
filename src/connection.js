@@ -10,7 +10,7 @@ export const notable = 5
 
 const text = p.text
     , noop = () => {}
-    , ending = /^\s*(commit|end|abort|rollback(?!\s+to\b)|prepare\s+transaction)\b/i
+    , ending = /^(?:\s|--[^\n]*\n|\/\*(?:[^*]|\*(?!\/))*\*\/)*(commit|end|abort|rollback(?!(\s+(work|transaction))?\s+to\b)|prepare\s+transaction)\b/i
     , limit = 1000
     , refused = 'postgres.js: query could not be built'
     , skip = Symbol('skip')
@@ -42,7 +42,6 @@ export function Connection(ready, options, events) {
     , heard = timers.now()
     , at = heard
     , rolling = false
-    , fence = null
     , drained = null
     , status = ready.status
     , flushing = false
@@ -150,20 +149,20 @@ export function Connection(ready, options, events) {
       return settleError(x, Errors.generic('COPY_IN_PROGRESS', 'You cannot execute queries during copy'))
 
     x.query && (x.query.state = connection.backend)
-    if (fence)
-      pending.splice(pending.indexOf(fence), 0, x)
-    else if (x.ends && open.size)
-      pending.push(fence = x)
-    else if (connection.blocker || connection.cancelling || pending.length)
-      pending.push(x)
-    else
+    if (!connection.blocker && !connection.cancelling && !pending.length && !waits(x))
       return (write(x), schedule())
 
+    const at = x.kind === 'step' ? pending.findIndex(y => y.ends) : -1
+    at === -1 ? pending.push(x) : pending.splice(at, 0, x)
     release()
   }
 
+  function waits(x) {
+    return x.ends && open.size > 0
+  }
+
   function release() {
-    while (!connection.blocker && !connection.cancelling && pending.length && pending[0] !== fence)
+    while (!connection.blocker && !connection.cancelling && pending.length && !waits(pending[0]))
       write(pending.shift())
 
     schedule()
@@ -688,7 +687,6 @@ export function Connection(ready, options, events) {
 
     if (i !== -1) {
       const [x] = pending.splice(i, 1)
-      x === fence && (fence = null)
       uncost(x)
       settleError(x, Errors.cancelled())
       x.origin && unfence(x.origin)
@@ -855,7 +853,6 @@ export function Connection(ready, options, events) {
 
     out.take()
     connection.blocker = null
-    fence = null
     connection.notables = 0
     connection.weight = 0
     connection.heavies = 0
@@ -1256,10 +1253,7 @@ export function Connection(ready, options, events) {
   }
 
   function unfence(cursor) {
-    if (!open.delete(cursor) || open.size || !fence)
-      return
-    fence = null
-    release()
+    open.delete(cursor) && release()
   }
 
   function failed(x) {

@@ -314,6 +314,27 @@ t('A transaction that returns right after starting a cursor still lets the curso
   return ['ok 1,2,3', (await cursor.then(() => 'ok', e => e.code)) + ' ' + batches.join()]
 })
 
+t('A transaction waits for a cursor that is queued behind another query before it commits', async() => {
+  const batches = []
+  let cursor
+  await sql.begin(sql => {
+    sql`select ${ 'x' } as x`.catch(() => {})
+    cursor = sql`select generate_series(1, 4) as x`.cursor(2, rows => { batches.push(rows.map(r => r.x).join()) })
+    cursor.catch(() => {})
+  })
+  return ['ok 1,2 3,4', (await cursor.then(() => 'ok', e => e.code)) + ' ' + batches.join(' ')]
+})
+
+t('Rolling back to a savepoint with rollback work to between the batches of a cursor does not wait for the cursor', async() => {
+  const batches = []
+  await sql.begin(sql => sql`select generate_series(1, 4) as x`.cursor(2, async rows => {
+    batches.push(rows.map(r => r.x).join())
+    await sql`savepoint a`
+    await sql`rollback work to a`
+  }))
+  return ['1,2 3,4', batches.join(' ')]
+})
+
 t('A pool cursor whose callback throws on the last batch rejects and frees the connection', async() => {
   const sql = postgres({ ...options, max: 1 })
   const error = await sql`select generate_series(1, 3) as x`.cursor(2, rows => {
